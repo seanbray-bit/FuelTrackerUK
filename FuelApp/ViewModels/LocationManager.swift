@@ -22,6 +22,8 @@ final class LocationManager: NSObject, ObservableObject {
     }
 
     private(set) var permissionEpoch = UUID()
+    // Changes whenever a previously usable fix becomes invalid, not just on permission changes.
+    private(set) var lookupEpoch = UUID()
     private var minimumFixTimestamp: Date?
 
     override init() {
@@ -51,17 +53,32 @@ final class LocationManager: NSObject, ObservableObject {
         let changed = status != authorizationStatus
         if !Self.isAuthorized(status) {
             stopUpdating()
-            userLocation = nil
-            locationError = nil
             if changed {
                 permissionEpoch = UUID()
-                minimumFixTimestamp = Date()
+                invalidateFix(at: Date())
+            } else if userLocation != nil {
+                invalidateFix(at: Date())
             }
+            locationError = nil
         } else if changed {
             locationError = nil
         }
         if changed { authorizationStatus = status }
         if canUseLocation { startUpdating() }
+    }
+
+    private func invalidateFix(at time: Date) {
+        lookupEpoch = UUID()
+        minimumFixTimestamp = max(minimumFixTimestamp ?? time, time)
+        userLocation = nil
+    }
+
+    func requireFreshFix() {
+        guard canUseLocation else { return }
+        invalidateFix(at: Date())
+        locationError = nil
+        stopUpdating()
+        startUpdating()
     }
 
     func retryLocation() {
@@ -96,11 +113,15 @@ extension LocationManager: CLLocationManagerDelegate {
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        let failureTime = Date()
         Task { @MainActor in
             guard self.canUseLocation else {
                 self.synchronizeAuthorization()
                 return
             }
+            // A delayed failure must not erase a fix observed after that failure.
+            if let current = self.userLocation, current.timestamp > failureTime { return }
+            self.invalidateFix(at: failureTime)
             self.locationError = "Unable to get your location. Try again."
         }
     }

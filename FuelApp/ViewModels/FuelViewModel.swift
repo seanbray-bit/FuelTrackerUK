@@ -121,11 +121,11 @@ final class FuelViewModel: ObservableObject {
                 return
             }
             // Manual tasks may have been queued before permission changed.
-            searchLocation = locationReservationID == nil ? currentLocation : location
+            searchLocation = currentLocation
         } else {
             searchLocation = location
         }
-        let permissionEpoch = locationManager?.permissionEpoch
+        let lookupEpoch = locationManager?.lookupEpoch
         // Reject an older queued location event BEFORE it can change state.
         guard !Task.isCancelled else {
             if let locationReservationID, locationReservationID == latestLocationReservationID {
@@ -160,7 +160,7 @@ final class FuelViewModel: ObservableObject {
         defer {
             if latestRequestID == requestID {
                 if let locationManager,
-                   locationManager.lookupLocation == nil || locationManager.permissionEpoch != permissionEpoch {
+                   locationManager.lookupLocation == nil || locationManager.lookupEpoch != lookupEpoch {
                     invalidateLocationSearch()
                 } else {
                     if !completed {
@@ -177,7 +177,7 @@ final class FuelViewModel: ObservableObject {
                 try Task.checkCancellation()
                 if let locationManager {
                     guard locationManager.lookupLocation != nil,
-                          locationManager.permissionEpoch == permissionEpoch else { throw CancellationError() }
+                          locationManager.lookupEpoch == lookupEpoch else { throw CancellationError() }
                 }
                 return try await stationLookup(searchLocation, radiusMetres)
             }
@@ -190,7 +190,7 @@ final class FuelViewModel: ObservableObject {
             guard latestRequestID == requestID, !Task.isCancelled else { return }
             if let locationManager {
                 guard locationManager.lookupLocation != nil,
-                      locationManager.permissionEpoch == permissionEpoch else { return }
+                      locationManager.lookupEpoch == lookupEpoch else { return }
             }
 
             // A successful empty response is still the latest station list.
@@ -209,7 +209,7 @@ final class FuelViewModel: ObservableObject {
             guard latestRequestID == requestID, !Task.isCancelled else { return }
             if let locationManager {
                 guard locationManager.lookupLocation != nil,
-                      locationManager.permissionEpoch == permissionEpoch else { return }
+                      locationManager.lookupEpoch == lookupEpoch else { return }
             }
             errorMessage = error.localizedDescription
             completed = true

@@ -3,6 +3,8 @@ import SwiftUI
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
+    @State private var backgroundedAt: Date?
+
     @StateObject private var viewModel = FuelViewModel()
     @StateObject private var locationManager = LocationManager()
     @StateObject private var subscriptionManager = SubscriptionManager()
@@ -37,9 +39,13 @@ struct ContentView: View {
             }
         }
         // Keep relocation refresh at the tab root so it also works while Map is visible.
-        .onChange(of: locationManager.userLocation) { _, newLocation in
-            guard locationManager.canUseLocation, let location = newLocation,
-                  let reservationID = viewModel.reserveLocationRefreshIfNeeded(for: location) else { return }
+        .onReceive(locationManager.$userLocation) { newLocation in
+            // Published emits before assignment: use the emitted value, not a reread.
+            guard let location = newLocation, locationManager.canUseLocation else {
+                viewModel.invalidateLocationSearch()
+                return
+            }
+            guard let reservationID = viewModel.reserveLocationRefreshIfNeeded(for: location) else { return }
             Task { await viewModel.fetchStations(near: location, locationReservationID: reservationID, locationManager: locationManager) }
         }
         .onReceive(locationManager.$authorizationStatus) { status in
@@ -48,8 +54,16 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .background {
+                backgroundedAt = Date()
+                return
+            }
             guard newPhase == .active else { return }
             locationManager.synchronizeAuthorization()
+            if let backgroundedAt, Date().timeIntervalSince(backgroundedAt) > 120 {
+                locationManager.requireFreshFix()
+            }
+            backgroundedAt = nil
             // Reconcile verified StoreKit entitlements on foreground entry;
             // Transaction.updates alone cannot be relied upon for expiry/revocation.
             // Preserve StoreKit's current-entitlement treatment of grace periods.

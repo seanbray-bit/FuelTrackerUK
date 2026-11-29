@@ -22,7 +22,7 @@ struct StationListView: View {
                 .padding(.top, 8)
 
                 // Stats bar
-                if let cheapest = viewModel.cheapestPrice {
+                if locationManager.lookupLocation != nil, let cheapest = viewModel.cheapestPrice {
                     HStack {
                         Label("Lowest reported: **\(cheapest)**", systemImage: "arrow.down.circle.fill")
                             .foregroundColor(.green)
@@ -49,7 +49,7 @@ struct StationListView: View {
 
                 // Explicitly distinguish known forecourt locations from
                 // unavailable prices; never imply unverified values are live.
-                if !viewModel.stations.isEmpty &&
+                if locationManager.lookupLocation != nil && !viewModel.stations.isEmpty &&
                     viewModel.stations.allSatisfy({ $0.prices.isEmpty }) {
                     Label(
                         "Verified pump prices are unavailable. Showing forecourt locations only.",
@@ -85,7 +85,7 @@ struct StationListView: View {
 
                 // When retrying after a failure (or moving to a new area), the
                 // retained stations remain stale until a successful response.
-                if viewModel.isLoading && !viewModel.stations.isEmpty {
+                if locationManager.lookupLocation != nil && viewModel.isLoading && !viewModel.stations.isEmpty {
                     Label(
                         "Updating nearby stations — showing previous locations until the search finishes.",
                         systemImage: "arrow.clockwise"
@@ -124,7 +124,7 @@ struct StationListView: View {
                     .padding()
                     Spacer()
                 } else {
-                    let sorted = viewModel.sortedStations(from: locationManager.userLocation)
+                    let sorted = viewModel.sortedStations(from: locationManager.lookupLocation)
                     let priced = sorted.filter { $0.price(for: viewModel.selectedFuelType) != nil }
                     let unpriced = sorted.filter { $0.price(for: viewModel.selectedFuelType) == nil }
 
@@ -171,7 +171,7 @@ struct StationListView: View {
                                                 StationRowView(
                                                     station: station,
                                                     fuelType: viewModel.selectedFuelType,
-                                                    userLocation: locationManager.userLocation,
+                                                    userLocation: locationManager.lookupLocation,
                                                     rank: rank
                                                 )
                                             }
@@ -195,7 +195,7 @@ struct StationListView: View {
                                             StationRowView(
                                                 station: station,
                                                 fuelType: viewModel.selectedFuelType,
-                                                userLocation: locationManager.userLocation,
+                                                userLocation: locationManager.lookupLocation,
                                                 rank: nil
                                             )
                                         }
@@ -232,7 +232,7 @@ struct StationListView: View {
                 }
 
                 // Last updated
-                if let lastRefreshed = viewModel.lastRefreshed {
+                if locationManager.lookupLocation != nil, let lastRefreshed = viewModel.lastRefreshed {
                     HStack {
                         Image(systemName: "clock")
                             .font(.system(size: 10))
@@ -253,7 +253,7 @@ struct StationListView: View {
                     .accessibilityHint("Opens options to restore an existing subscription.")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    if viewModel.isLoading {
+                    if locationManager.lookupLocation != nil && viewModel.isLoading {
                         ProgressView()
                     } else {
                         Button {
