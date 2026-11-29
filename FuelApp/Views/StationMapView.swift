@@ -9,15 +9,21 @@ struct StationMapView: View {
     // Keep only the stable ID; the selected station's prices can change on refresh.
     @State private var selectedStationID: StationSelection?
     @State private var showPaywall = false
-    @State private var cameraPosition: MapCameraPosition = .userLocation(fallback: .automatic)
+    @State private var cameraPosition: MapCameraPosition = .userLocation(fallback: .region(Self.neutralRegion))
+
+    private static let neutralRegion = MKCoordinateRegion(
+        center: CLLocationCoordinate2D(latitude: 54.5, longitude: -3.0),
+        span: MKCoordinateSpan(latitudeDelta: 12, longitudeDelta: 10)
+    )
 
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
                 // Native Map selection could bypass the paywall's Button handler.
+                if let location = locationManager.lookupLocation {
                 Map(position: $cameraPosition) {
-                    if locationManager.canUseLocation { UserAnnotation() }
-                    let sorted = viewModel.sortedStations(from: locationManager.userLocation)
+                    UserAnnotation()
+                    let sorted = viewModel.sortedStations(from: location)
                     ForEach(Array(sorted.enumerated()), id: \.element.id) { index, station in
                         let price = station.price(for: viewModel.selectedFuelType)
                         // sortedStations places all priced stations ahead of unpriced ones.
@@ -61,6 +67,10 @@ struct StationMapView: View {
                     MapUserLocationButton()
                     MapCompass()
                     MapScaleView()
+                }
+                } else {
+                    // Do not retain a location-derived viewport while a fix is unavailable.
+                    Color(.systemBackground).ignoresSafeArea()
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Picker("Fuel Type", selection: $viewModel.selectedFuelType) {
@@ -129,6 +139,12 @@ struct StationMapView: View {
                 .padding(.top, 8)
             }
             .navigationTitle("Map")
+            .onReceive(locationManager.$userLocation) { location in
+                if location == nil {
+                    selectedStationID = nil
+                    cameraPosition = .userLocation(fallback: .region(Self.neutralRegion))
+                }
+            }
             .sheet(item: $selectedStationID) { selection in
                 // Observe live station data and subscription status INSIDE the sheet:
                 // a retained FuelStation snapshot could show stale or locked prices.
@@ -166,7 +182,7 @@ struct StationDetailDestination: View {
     let onDismiss: (() -> Void)?
 
     var body: some View {
-        let sorted = viewModel.sortedStations(from: locationManager.userLocation)
+        let sorted = viewModel.sortedStations(from: locationManager.lookupLocation)
         if locationManager.lookupLocation == nil {
             VStack(spacing: 12) {
                 LocationLookupStatusView(locationManager: locationManager)
