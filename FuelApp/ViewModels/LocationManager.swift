@@ -18,13 +18,35 @@ final class LocationManager: NSObject, ObservableObject {
     }
 
     var lookupLocation: CLLocation? {
-        canUseLocation ? userLocation : nil
+        guard canUseLocation, let userLocation,
+              Date().timeIntervalSince(userLocation.timestamp) < Self.maximumFixAge else { return nil }
+        return userLocation
     }
 
     private(set) var permissionEpoch = UUID()
     // Changes whenever a previously usable fix becomes invalid, not just on permission changes.
     private(set) var lookupEpoch = UUID()
     private var minimumFixTimestamp: Date?
+    private var expiryTask: Task<Void, Never>?
+    private var expiryID = UUID()
+    private static let maximumFixAge: TimeInterval = 120
+
+    private func scheduleExpiry(for location: CLLocation) {
+        expiryTask?.cancel()
+        let id = UUID()
+        expiryID = id
+        let delay = max(0, Self.maximumFixAge - Date().timeIntervalSince(location.timestamp))
+        expiryTask = Task { [weak self] in
+            do { try await Task<Never, Never>.sleep(for: .seconds(delay)) }
+            catch { return }
+            guard !Task.isCancelled, let self, self.expiryID == id else { return }
+            self.invalidateFix(at: Date())
+            if self.canUseLocation {
+                self.locationError = "Waiting for a current location. Try again."
+                self.manager.requestLocation()
+            }
+        }
+    }
 
     override init() {
         super.init()
@@ -68,6 +90,9 @@ final class LocationManager: NSObject, ObservableObject {
     }
 
     private func invalidateFix(at time: Date) {
+        expiryTask?.cancel()
+        expiryTask = nil
+        expiryID = UUID()
         lookupEpoch = UUID()
         minimumFixTimestamp = max(minimumFixTimestamp ?? time, time)
         userLocation = nil
@@ -99,7 +124,8 @@ extension LocationManager: CLLocationManagerDelegate {
             // and an observation no older than 120 seconds (5s future tolerance).
             guard location.horizontalAccuracy.isFinite, location.horizontalAccuracy >= 0,
                   CLLocationCoordinate2DIsValid(location.coordinate),
-                  (-5...120).contains(Date().timeIntervalSince(location.timestamp)) else {
+                  Date().timeIntervalSince(location.timestamp) >= -5,
+                  Date().timeIntervalSince(location.timestamp) < Self.maximumFixAge else {
                 if self.userLocation == nil {
                     self.locationError = "Waiting for a current location. Try again."
                 }
@@ -108,6 +134,7 @@ extension LocationManager: CLLocationManagerDelegate {
             if let minimum = self.minimumFixTimestamp, location.timestamp < minimum { return }
             if let current = self.userLocation, location.timestamp < current.timestamp { return }
             self.userLocation = location
+            self.scheduleExpiry(for: location)
             self.locationError = nil
         }
     }
@@ -120,6 +147,7 @@ extension LocationManager: CLLocationManagerDelegate {
                 return
             }
             // A delayed failure must not erase a fix observed after that failure.
+            if let minimum = self.minimumFixTimestamp, failureTime < minimum { return }
             if let current = self.userLocation, current.timestamp > failureTime { return }
             self.invalidateFix(at: failureTime)
             self.locationError = "Unable to get your location. Try again."
