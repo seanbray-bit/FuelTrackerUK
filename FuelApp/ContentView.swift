@@ -31,13 +31,16 @@ struct ContentView: View {
         }
         .tint(.green)
         .onAppear {
-            viewModel.startAutoRefresh(locationManager: locationManager)
+            if scenePhase == .active {
+                viewModel.startAutoRefresh(locationManager: locationManager)
+            }
             // Covers a location fix that was already available before this view appeared.
             if let location = locationManager.lookupLocation,
                let reservationID = viewModel.reserveLocationRefreshIfNeeded(for: location) {
                 Task { await viewModel.fetchStations(near: location, locationReservationID: reservationID, locationManager: locationManager) }
             }
         }
+        .onDisappear { viewModel.stopAutoRefresh() }
         // Keep relocation refresh at the tab root so it also works while Map is visible.
         .onReceive(locationManager.$userLocation) { newLocation in
             // Published emits before assignment: use the emitted value, not a reread.
@@ -54,13 +57,15 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active { viewModel.stopAutoRefresh() }
             if newPhase == .background {
                 backgroundedAt = Date()
                 return
             }
             guard newPhase == .active else { return }
+            viewModel.startAutoRefresh(locationManager: locationManager)
             locationManager.synchronizeAuthorization()
-            if let backgroundedAt, Date().timeIntervalSince(backgroundedAt) > 120 {
+            if locationManager.lookupLocation == nil || (backgroundedAt.map { Date().timeIntervalSince($0) > 120 } ?? false) {
                 locationManager.requireFreshFix()
             }
             backgroundedAt = nil
