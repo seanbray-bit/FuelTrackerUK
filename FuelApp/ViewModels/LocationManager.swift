@@ -19,6 +19,7 @@ final class LocationManager: NSObject, ObservableObject {
 
     var lookupLocation: CLLocation? {
         guard canUseLocation, let userLocation,
+              Date().timeIntervalSince(userLocation.timestamp) >= -5,
               Date().timeIntervalSince(userLocation.timestamp) < Self.maximumFixAge else { return nil }
         return userLocation
     }
@@ -43,7 +44,8 @@ final class LocationManager: NSObject, ObservableObject {
             self.invalidateFix(at: Date())
             if self.canUseLocation {
                 self.locationError = "Waiting for a current location. Try again."
-                self.manager.requestLocation()
+                self.stopUpdating()
+                self.startUpdating()
             }
         }
     }
