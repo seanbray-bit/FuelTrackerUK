@@ -220,7 +220,7 @@ final class FuelViewModel: ObservableObject {
 
     func startAutoRefresh(locationManager: LocationManager) {
         refreshTask?.cancel()
-        refreshTask = Task {
+        refreshTask = Task { [weak self, weak locationManager, sleepFor] in
             while !Task.isCancelled {
                 // Sleep throws when cancelled; never swallow it and fetch once more.
                 do {
@@ -229,8 +229,9 @@ final class FuelViewModel: ObservableObject {
                     break
                 }
                 guard !Task.isCancelled else { break }
+                guard let self, let locationManager else { break }
                 if let location = locationManager.lookupLocation {
-                    await fetchStations(near: location, locationManager: locationManager)
+                    await self.fetchStations(near: location, locationManager: locationManager)
                 }
             }
         }
