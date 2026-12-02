@@ -19,8 +19,9 @@ final class LocationManager: NSObject, ObservableObject {
 
     var lookupLocation: CLLocation? {
         guard canUseLocation, let userLocation,
-              Date().timeIntervalSince(userLocation.timestamp) >= -5,
-              Date().timeIntervalSince(userLocation.timestamp) < Self.maximumFixAge else { return nil }
+              let deadline = fixDeadline,
+              ProcessInfo.processInfo.systemUptime < deadline,
+              abs(Date().timeIntervalSince(clockSample.wall) - (ProcessInfo.processInfo.systemUptime - clockSample.uptime)) <= 5 else { return nil }
         return userLocation
     }
 
@@ -28,6 +29,25 @@ final class LocationManager: NSObject, ObservableObject {
     // Changes whenever a previously usable fix becomes invalid, not just on permission changes.
     private(set) var lookupEpoch = UUID()
     private var minimumFixTimestamp: Date?
+    private var clockSample = (wall: Date(), uptime: ProcessInfo.processInfo.systemUptime)
+    private var fixDeadline: TimeInterval?
+
+    // Reset the wall-clock watermark only when wall and monotonic time diverge.
+    @discardableResult
+    private func reconcileClock() -> Bool {
+        let now = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let divergence = now.timeIntervalSince(clockSample.wall) - (uptime - clockSample.uptime)
+        guard abs(divergence) > 5 else { return false }
+        clockSample = (now, uptime)
+        minimumFixTimestamp = nil
+        invalidateFix(at: now)
+        if canUseLocation {
+            stopUpdating()
+            startUpdating()
+        }
+        return true
+    }
     private var expiryTask: Task<Void, Never>?
     private var expiryID = UUID()
     private static let maximumFixAge: TimeInterval = 120
@@ -37,10 +57,12 @@ final class LocationManager: NSObject, ObservableObject {
         let id = UUID()
         expiryID = id
         let delay = max(0, Self.maximumFixAge - Date().timeIntervalSince(location.timestamp))
+        fixDeadline = ProcessInfo.processInfo.systemUptime + delay
         expiryTask = Task { [weak self] in
             do { try await Task<Never, Never>.sleep(for: .seconds(delay)) }
             catch { return }
             guard !Task.isCancelled, let self, self.expiryID == id else { return }
+            if self.reconcileClock() { return }
             self.invalidateFix(at: Date())
             if self.canUseLocation {
                 self.locationError = "Waiting for a current location. Try again."
@@ -73,6 +95,7 @@ final class LocationManager: NSObject, ObservableObject {
     }
 
     func synchronizeAuthorization() {
+        reconcileClock()
         let status = manager.authorizationStatus
         let changed = status != authorizationStatus
         if !Self.isAuthorized(status) {
@@ -94,6 +117,7 @@ final class LocationManager: NSObject, ObservableObject {
     private func invalidateFix(at time: Date) {
         expiryTask?.cancel()
         expiryTask = nil
+        fixDeadline = nil
         expiryID = UUID()
         lookupEpoch = UUID()
         minimumFixTimestamp = max(minimumFixTimestamp ?? time, time)
@@ -102,6 +126,7 @@ final class LocationManager: NSObject, ObservableObject {
 
     func requireFreshFix() {
         guard canUseLocation else { return }
+        if reconcileClock() { return }
         invalidateFix(at: Date())
         locationError = nil
         stopUpdating()
@@ -110,6 +135,7 @@ final class LocationManager: NSObject, ObservableObject {
 
     func retryLocation() {
         guard canUseLocation else { return }
+        if reconcileClock() { return }
         locationError = nil
         stopUpdating()
         startUpdating()
@@ -121,6 +147,7 @@ extension LocationManager: CLLocationManagerDelegate {
         guard let location = locations.last else { return }
         Task { @MainActor in
             guard self.canUseLocation else { return }
+            if self.reconcileClock() { return }
             // Core Location may initially deliver a cached fix or a queued older
             // callback. Accept approximate accuracy, but require valid coordinates
             // and an observation no older than 120 seconds (5s future tolerance).
@@ -135,20 +162,23 @@ extension LocationManager: CLLocationManagerDelegate {
             }
             if let minimum = self.minimumFixTimestamp, location.timestamp < minimum { return }
             if let current = self.userLocation, location.timestamp < current.timestamp { return }
-            self.userLocation = location
             self.scheduleExpiry(for: location)
+            self.userLocation = location
             self.locationError = nil
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         let failureTime = Date()
+        let failureUptime = ProcessInfo.processInfo.systemUptime
         Task { @MainActor in
             guard self.canUseLocation else {
                 self.synchronizeAuthorization()
                 return
             }
+            if self.reconcileClock() { return }
             // A delayed failure must not erase a fix observed after that failure.
+            guard abs(Date().timeIntervalSince(failureTime) - (ProcessInfo.processInfo.systemUptime - failureUptime)) <= 5 else { return }
             if let minimum = self.minimumFixTimestamp, failureTime < minimum { return }
             if let current = self.userLocation, current.timestamp > failureTime { return }
             self.invalidateFix(at: failureTime)
