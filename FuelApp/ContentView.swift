@@ -35,7 +35,7 @@ struct ContentView: View {
                 viewModel.startAutoRefresh(locationManager: locationManager)
             }
             // Covers a location fix that was already available before this view appeared.
-            if let location = locationManager.lookupLocation,
+            if scenePhase == .active, let location = locationManager.lookupLocation,
                let reservationID = viewModel.reserveLocationRefreshIfNeeded(for: location) {
                 Task { await viewModel.fetchStations(near: location, locationReservationID: reservationID, locationManager: locationManager) }
             }
@@ -48,6 +48,7 @@ struct ContentView: View {
                 viewModel.invalidateLocationSearch()
                 return
             }
+            guard scenePhase == .active else { return }
             guard let reservationID = viewModel.reserveLocationRefreshIfNeeded(for: location) else { return }
             Task { await viewModel.fetchStations(near: location, locationReservationID: reservationID, locationManager: locationManager) }
         }
@@ -67,6 +68,10 @@ struct ContentView: View {
             locationManager.synchronizeAuthorization()
             if locationManager.lookupLocation == nil || (backgroundedAt.map { Date().timeIntervalSince($0) > 120 } ?? false) {
                 locationManager.requireFreshFix()
+            }
+            if let location = locationManager.lookupLocation,
+               let reservationID = viewModel.reserveLocationRefreshIfNeeded(for: location) {
+                Task { await viewModel.fetchStations(near: location, locationReservationID: reservationID, locationManager: locationManager) }
             }
             backgroundedAt = nil
             // Reconcile verified StoreKit entitlements on foreground entry;
