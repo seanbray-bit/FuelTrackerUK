@@ -8,6 +8,12 @@ import CoreFoundation
 actor FuelAPIService {
 
     static let shared = FuelAPIService()
+    private let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: configuration)
+    }()
 
     /// Fetches station locations only while no verified OSM-to-provider ID
     /// crosswalk exists. Do not attribute prices by brand/postcode.
@@ -40,7 +46,8 @@ actor FuelAPIService {
         }
 
         try Task.checkCancellation()
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw FuelAPIError.serverError
