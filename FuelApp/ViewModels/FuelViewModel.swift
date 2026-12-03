@@ -137,6 +137,7 @@ final class FuelViewModel: ObservableObject {
         guard !Task.isCancelled else {
             if let locationReservationID, locationReservationID == latestLocationReservationID {
                 latestLocationReservationID = nil
+                pendingAutomaticReservation = nil
                 activeLookup = nil
                 isLoading = false
                 // Keep the attempted centre to prevent repeated automatic retries
@@ -183,7 +184,8 @@ final class FuelViewModel: ObservableObject {
         do {
             let lookup = Task { [stationLookup] in
                 try Task.checkCancellation()
-                guard !isAutomatic || self.automaticRefreshActive else { throw CancellationError() }
+                guard self.latestRequestID == requestID,
+                      !isAutomatic || self.automaticRefreshActive else { throw CancellationError() }
                 if let locationReservationID, self.pendingAutomaticReservation == locationReservationID {
                     self.pendingAutomaticReservation = nil
                 }
