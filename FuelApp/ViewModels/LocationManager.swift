@@ -56,7 +56,7 @@ final class LocationManager: NSObject, ObservableObject {
         expiryTask?.cancel()
         let id = UUID()
         expiryID = id
-        let delay = max(0, Self.maximumFixAge - Date().timeIntervalSince(location.timestamp))
+        let delay = max(0, Self.maximumFixAge - max(0, Date().timeIntervalSince(location.timestamp)))
         fixDeadline = ProcessInfo.processInfo.systemUptime + delay
         expiryTask = Task { [weak self] in
             do { try await Task<Never, Never>.sleep(for: .seconds(delay)) }
