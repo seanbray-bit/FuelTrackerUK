@@ -14,6 +14,8 @@ final class FuelViewModel: ObservableObject {
     // Production callers continue to use the shared live service and 300-second sleep.
     private let stationLookup: (CLLocation, Double) async throws -> [FuelStation]
     private let sleepFor: (Duration) async throws -> Void
+    private var automaticRefreshActive = false
+    private var pendingAutomaticReservation: UUID?
     private var refreshTask: Task<Void, Never>?
     private var activeLookup: Task<[FuelStation], Error>?
     // An older overlapping lookup must never replace the latest location's result.
@@ -30,12 +32,14 @@ final class FuelViewModel: ObservableObject {
     // Reserve the search centre synchronously before a Task is scheduled:
     // two GPS callbacks arriving in one UI cycle should not queue duplicate lookups.
     func reserveLocationRefreshIfNeeded(for location: CLLocation) -> UUID? {
+        guard automaticRefreshActive else { return nil }
         if let previous = lastRequestedSearchLocation,
            location.distance(from: previous) < Self.relocationRefreshDistanceMetres {
             return nil
         }
         let reservationID = UUID()
         latestLocationReservationID = reservationID
+        pendingAutomaticReservation = reservationID
         lastRequestedSearchLocation = location
         // Invalidate a running lookup immediately; the newest Task might start later.
         latestRequestID = UUID()
@@ -98,6 +102,7 @@ final class FuelViewModel: ObservableObject {
     func invalidateLocationSearch() {
         latestRequestID = UUID()
         latestLocationReservationID = nil
+        pendingAutomaticReservation = nil
         lastRequestedSearchLocation = nil
         lastSuccessfulSearchLocation = nil
         activeLookup?.cancel()
@@ -109,7 +114,9 @@ final class FuelViewModel: ObservableObject {
     }
 
     // Production callers provide the manager; nil retains the injected lookup test seam.
-    func fetchStations(near location: CLLocation, locationReservationID: UUID? = nil, locationManager: LocationManager? = nil) async {
+    func fetchStations(near location: CLLocation, locationReservationID: UUID? = nil, locationManager: LocationManager? = nil, automatic: Bool = false) async {
+        let isAutomatic = automatic || locationReservationID != nil
+        guard !isAutomatic || automaticRefreshActive else { return }
         // Reject superseded reservations before any state changes.
         if let locationReservationID {
             guard locationReservationID == latestLocationReservationID else { return }
@@ -143,6 +150,7 @@ final class FuelViewModel: ObservableObject {
         } else {
             // Explicit/manual/timer refreshes take precedence over pending auto events.
             latestLocationReservationID = nil
+            pendingAutomaticReservation = nil
         }
         lastRequestedSearchLocation = searchLocation
 
@@ -175,6 +183,10 @@ final class FuelViewModel: ObservableObject {
         do {
             let lookup = Task { [stationLookup] in
                 try Task.checkCancellation()
+                guard !isAutomatic || self.automaticRefreshActive else { throw CancellationError() }
+                if let locationReservationID, self.pendingAutomaticReservation == locationReservationID {
+                    self.pendingAutomaticReservation = nil
+                }
                 if let locationManager {
                     guard locationManager.lookupLocation != nil,
                           locationManager.lookupEpoch == lookupEpoch else { throw CancellationError() }
@@ -219,6 +231,7 @@ final class FuelViewModel: ObservableObject {
     // MARK: - Auto-refresh (every 5 minutes)
 
     func startAutoRefresh(locationManager: LocationManager) {
+        automaticRefreshActive = true
         refreshTask?.cancel()
         refreshTask = Task { [weak self, weak locationManager, sleepFor] in
             while !Task.isCancelled {
@@ -231,13 +244,23 @@ final class FuelViewModel: ObservableObject {
                 guard !Task.isCancelled else { break }
                 guard let self, let locationManager else { break }
                 if let location = locationManager.lookupLocation {
-                    await self.fetchStations(near: location, locationManager: locationManager)
+                    await self.fetchStations(near: location, locationManager: locationManager, automatic: true)
                 }
             }
         }
     }
 
     func stopAutoRefresh() {
+        automaticRefreshActive = false
+        if let pending = pendingAutomaticReservation, pending == latestLocationReservationID {
+            pendingAutomaticReservation = nil
+            latestLocationReservationID = nil
+            latestRequestID = UUID()
+            activeLookup?.cancel()
+            activeLookup = nil
+            lastRequestedSearchLocation = nil
+            isLoading = false
+        }
         refreshTask?.cancel()
         refreshTask = nil
     }
