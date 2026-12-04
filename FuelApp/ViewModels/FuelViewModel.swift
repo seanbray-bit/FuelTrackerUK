@@ -17,6 +17,7 @@ final class FuelViewModel: ObservableObject {
     private var automaticRefreshActive = false
     private var pendingAutomaticReservation: UUID?
     private var refreshTask: Task<Void, Never>?
+    private var activeAutomaticRequestID: UUID?
     private var activeLookup: Task<[FuelStation], Error>?
     // An older overlapping lookup must never replace the latest location's result.
     private var latestRequestID = UUID()
@@ -103,6 +104,7 @@ final class FuelViewModel: ObservableObject {
         latestRequestID = UUID()
         latestLocationReservationID = nil
         pendingAutomaticReservation = nil
+        activeAutomaticRequestID = nil
         lastRequestedSearchLocation = nil
         lastSuccessfulSearchLocation = nil
         activeLookup?.cancel()
@@ -159,6 +161,7 @@ final class FuelViewModel: ObservableObject {
         // Snapshot the radius and only publish results from the newest request.
         let requestID = UUID()
         latestRequestID = requestID
+        activeAutomaticRequestID = isAutomatic ? requestID : nil
         let radiusMetres = searchRadiusMetres
         activeLookup?.cancel()
         isLoading = true
@@ -176,6 +179,7 @@ final class FuelViewModel: ObservableObject {
                         errorMessage = "The latest station search was interrupted. Retry to load current results."
                     }
                     isLoading = false
+                    activeAutomaticRequestID = nil
                     activeLookup = nil
                 }
             }
@@ -254,10 +258,11 @@ final class FuelViewModel: ObservableObject {
 
     func stopAutoRefresh() {
         automaticRefreshActive = false
-        if let pending = pendingAutomaticReservation, pending == latestLocationReservationID {
+        if pendingAutomaticReservation != nil || activeAutomaticRequestID == latestRequestID {
             pendingAutomaticReservation = nil
             latestLocationReservationID = nil
             latestRequestID = UUID()
+            activeAutomaticRequestID = nil
             activeLookup?.cancel()
             activeLookup = nil
             lastRequestedSearchLocation = nil
