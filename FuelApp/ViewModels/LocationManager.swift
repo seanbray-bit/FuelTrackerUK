@@ -161,7 +161,7 @@ extension LocationManager: CLLocationManagerDelegate {
                 return
             }
             if let minimum = self.minimumFixTimestamp, location.timestamp < minimum { return }
-            if let current = self.userLocation, location.timestamp < current.timestamp { return }
+            if let current = self.userLocation, location.timestamp <= current.timestamp { return }
             self.scheduleExpiry(for: location)
             self.userLocation = location
             self.locationError = nil
