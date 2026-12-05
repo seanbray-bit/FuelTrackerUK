@@ -140,10 +140,11 @@ final class FuelViewModel: ObservableObject {
             if let locationReservationID, locationReservationID == latestLocationReservationID {
                 latestLocationReservationID = nil
                 pendingAutomaticReservation = nil
+                activeAutomaticRequestID = nil
+                activeLookup?.cancel()
                 activeLookup = nil
+                lastRequestedSearchLocation = nil
                 isLoading = false
-                // Keep the attempted centre to prevent repeated automatic retries
-                // from GPS jitter; the explicit retry and timer remain available.
                 errorMessage = "The latest station search was interrupted. Retry to load current results."
             }
             return
@@ -175,7 +176,13 @@ final class FuelViewModel: ObservableObject {
                    locationManager.lookupLocation == nil || locationManager.lookupEpoch != lookupEpoch {
                     invalidateLocationSearch()
                 } else {
+                    if pendingAutomaticReservation == locationReservationID {
+                        pendingAutomaticReservation = nil
+                    }
                     if !completed {
+                        if isAutomatic {
+                            lastRequestedSearchLocation = nil
+                        }
                         errorMessage = "The latest station search was interrupted. Retry to load current results."
                     }
                     isLoading = false
