@@ -181,6 +181,11 @@ extension LocationManager: CLLocationManagerDelegate {
             guard abs(Date().timeIntervalSince(failureTime) - (ProcessInfo.processInfo.systemUptime - failureUptime)) <= 5 else { return }
             if let minimum = self.minimumFixTimestamp, failureTime < minimum { return }
             if let current = self.userLocation, current.timestamp > failureTime { return }
+            if (error as? CLError)?.code == .locationUnknown,
+               self.lookupLocation != nil {
+                // Keep the original deadline and epoch for a usable fix.
+                return
+            }
             self.invalidateFix(at: failureTime)
             self.locationError = "Unable to get your location. Try again."
         }
