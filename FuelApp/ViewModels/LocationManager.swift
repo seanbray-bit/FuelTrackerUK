@@ -114,13 +114,15 @@ final class LocationManager: NSObject, ObservableObject {
         if canUseLocation { startUpdating() }
     }
 
-    private func invalidateFix(at time: Date) {
+    private func invalidateFix(at time: Date, advanceWatermark: Bool = true) {
         expiryTask?.cancel()
         expiryTask = nil
         fixDeadline = nil
         expiryID = UUID()
         lookupEpoch = UUID()
-        minimumFixTimestamp = max(minimumFixTimestamp ?? time, time)
+        if advanceWatermark {
+            minimumFixTimestamp = max(minimumFixTimestamp ?? time, time)
+        }
         userLocation = nil
     }
 
@@ -181,9 +183,16 @@ extension LocationManager: CLLocationManagerDelegate {
             guard abs(Date().timeIntervalSince(failureTime) - (ProcessInfo.processInfo.systemUptime - failureUptime)) <= 5 else { return }
             if let minimum = self.minimumFixTimestamp, failureTime < minimum { return }
             if let current = self.userLocation, current.timestamp > failureTime { return }
-            if (error as? CLError)?.code == .locationUnknown,
-               self.lookupLocation != nil {
-                // Keep the original deadline and epoch for a usable fix.
+            if (error as? CLError)?.code == .locationUnknown {
+                // A transient failure is not a permission or explicit reset boundary.
+                if self.lookupLocation != nil { return }
+                if let previous = self.userLocation {
+                    // Preserve the last observation watermark to reject duplicates.
+                    let observed = previous.timestamp
+                    self.minimumFixTimestamp = max(self.minimumFixTimestamp ?? observed, observed.addingTimeInterval(0.000001))
+                    self.invalidateFix(at: failureTime, advanceWatermark: false)
+                }
+                self.locationError = "Unable to get your location. Try again."
                 return
             }
             self.invalidateFix(at: failureTime)
