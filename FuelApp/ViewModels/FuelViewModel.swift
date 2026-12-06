@@ -15,6 +15,8 @@ final class FuelViewModel: ObservableObject {
     private let stationLookup: (CLLocation, Double) async throws -> [FuelStation]
     private let sleepFor: (Duration) async throws -> Void
     private var automaticRefreshActive = false
+    private var automaticRetryAfter: TimeInterval?
+    private static let automaticRetryCooldown: TimeInterval = 30
     private var pendingAutomaticReservation: UUID?
     private var refreshTask: Task<Void, Never>?
     private var activeAutomaticRequestID: UUID?
@@ -36,8 +38,10 @@ final class FuelViewModel: ObservableObject {
         guard automaticRefreshActive else { return nil }
         if let previous = lastRequestedSearchLocation,
            location.distance(from: previous) < Self.relocationRefreshDistanceMetres {
-            return nil
+            guard let retryAfter = automaticRetryAfter,
+                  ProcessInfo.processInfo.systemUptime >= retryAfter else { return nil }
         }
+        automaticRetryAfter = nil
         let reservationID = UUID()
         latestLocationReservationID = reservationID
         pendingAutomaticReservation = reservationID
@@ -107,6 +111,7 @@ final class FuelViewModel: ObservableObject {
         activeAutomaticRequestID = nil
         lastRequestedSearchLocation = nil
         lastSuccessfulSearchLocation = nil
+        automaticRetryAfter = nil
         activeLookup?.cancel()
         activeLookup = nil
         stations = []
@@ -157,6 +162,7 @@ final class FuelViewModel: ObservableObject {
             pendingAutomaticReservation = nil
         }
         lastRequestedSearchLocation = searchLocation
+        automaticRetryAfter = nil
 
         // Calls may overlap when a location change, manual refresh and timer coincide.
         // Snapshot the radius and only publish results from the newest request.
@@ -237,6 +243,9 @@ final class FuelViewModel: ObservableObject {
                       locationManager.lookupEpoch == lookupEpoch else { return }
             }
             errorMessage = error.localizedDescription
+            if isAutomatic {
+                automaticRetryAfter = ProcessInfo.processInfo.systemUptime + Self.automaticRetryCooldown
+            }
             completed = true
         }
     }
