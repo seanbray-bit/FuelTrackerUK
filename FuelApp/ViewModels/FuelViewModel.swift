@@ -14,6 +14,7 @@ final class FuelViewModel: ObservableObject {
     // Production callers continue to use the shared live service and 300-second sleep.
     private let stationLookup: (CLLocation, Double) async throws -> [FuelStation]
     private let sleepFor: (Duration) async throws -> Void
+    private let uptime: () -> TimeInterval
     private var automaticRefreshActive = false
     private var automaticRetryAfter: TimeInterval?
     private static let automaticRetryCooldown: TimeInterval = 30
@@ -39,7 +40,7 @@ final class FuelViewModel: ObservableObject {
         if let previous = lastRequestedSearchLocation,
            location.distance(from: previous) < Self.relocationRefreshDistanceMetres {
             guard let retryAfter = automaticRetryAfter,
-                  ProcessInfo.processInfo.systemUptime >= retryAfter else { return nil }
+                  uptime() >= retryAfter else { return nil }
         }
         automaticRetryAfter = nil
         let reservationID = UUID()
@@ -61,10 +62,12 @@ final class FuelViewModel: ObservableObject {
         },
         sleepFor: @escaping (Duration) async throws -> Void = { duration in
             try await Task<Never, Never>.sleep(for: duration)
-        }
+        },
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.stationLookup = stationLookup
         self.sleepFor = sleepFor
+        self.uptime = uptime
     }
 
     var searchRadiusMetres: Double {
@@ -140,6 +143,17 @@ final class FuelViewModel: ObservableObject {
             searchLocation = location
         }
         let lookupEpoch = locationManager?.lookupEpoch
+        // An unreserved periodic refresh must not supersede a pending GPS
+        // event or an active lookup (including an explicit manual refresh).
+        if isAutomatic && locationReservationID == nil {
+            guard pendingAutomaticReservation == nil, activeLookup == nil, !isLoading else { return }
+            if let previous = lastRequestedSearchLocation,
+               searchLocation.distance(from: previous) < Self.relocationRefreshDistanceMetres,
+               let retryAfter = automaticRetryAfter,
+               uptime() < retryAfter {
+                return
+            }
+        }
         // Reject an older queued location event BEFORE it can change state.
         guard !Task.isCancelled else {
             if let locationReservationID, locationReservationID == latestLocationReservationID {
@@ -157,7 +171,7 @@ final class FuelViewModel: ObservableObject {
         if let locationReservationID {
             guard locationReservationID == latestLocationReservationID else { return }
         } else {
-            // Explicit/manual/timer refreshes take precedence over pending auto events.
+            // Manual refreshes take precedence; periodic refreshes were admitted only while idle.
             latestLocationReservationID = nil
             pendingAutomaticReservation = nil
         }
@@ -244,7 +258,7 @@ final class FuelViewModel: ObservableObject {
             }
             errorMessage = error.localizedDescription
             if isAutomatic {
-                automaticRetryAfter = ProcessInfo.processInfo.systemUptime + Self.automaticRetryCooldown
+                automaticRetryAfter = uptime() + Self.automaticRetryCooldown
             }
             completed = true
         }
