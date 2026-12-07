@@ -235,11 +235,14 @@ struct StationListView: View {
                 if locationManager.lookupLocation != nil, let lastRefreshed = viewModel.lastRefreshed {
                     HStack {
                         Image(systemName: "clock")
-                            .font(.system(size: 10))
+                            .font(.caption)
+                            .accessibilityHidden(true)
                         Text("Search completed \(lastRefreshed.formatted(.relative(presentation: .named))) — price observation times unknown")
-                            .font(.system(size: 11))
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .foregroundColor(.secondary)
+                    .padding(.horizontal)
                     .padding(.vertical, 4)
                 }
             }
