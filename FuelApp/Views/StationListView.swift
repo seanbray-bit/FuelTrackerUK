@@ -7,6 +7,7 @@ struct StationListView: View {
     @ObservedObject var subscriptionManager: SubscriptionManager
 
     @State private var showPaywall = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         NavigationStack {
@@ -23,25 +24,34 @@ struct StationListView: View {
 
                 // Stats bar
                 if locationManager.lookupLocation != nil, let cheapest = viewModel.cheapestPrice {
-                    HStack {
+                    let statsLayout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                        : AnyLayout(HStackLayout(spacing: 8))
+                    statsLayout {
                         Label("Lowest reported: **\(cheapest)**", systemImage: "arrow.down.circle.fill")
                             .foregroundColor(.green)
-                            .font(.system(size: 13))
+                            .font(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                        Spacer()
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Spacer(minLength: 0)
+                        }
 
                         Text("Stock unknown")
-                            .font(.system(size: 13))
+                            .font(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
                             .foregroundColor(.secondary)
 
                         // Full-market aggregates include premium-locked prices. Do not
                         // expose them (including through VoiceOver) to free accounts.
                         if subscriptionManager.canRevealPremium, let avg = viewModel.averagePrice {
                             Text("Reported avg: \(avg)")
-                                .font(.system(size: 13))
+                                .font(.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .foregroundColor(.secondary)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
                     .padding(.vertical, 6)
                     .background(Color(.systemGray6))
@@ -211,8 +221,11 @@ struct StationListView: View {
                                         HStack {
                                             Image(systemName: "lock.fill")
                                             Text("New subscriptions paused — restore an existing subscription")
-                                                .font(.system(size: 14, weight: .medium))
+                                                .font(.subheadline.weight(.medium))
+                                                .multilineTextAlignment(.leading)
+                                                .fixedSize(horizontal: false, vertical: true)
                                         }
+                                        .padding(.horizontal, 8)
                                         .frame(maxWidth: .infinity)
                                         .foregroundColor(.white)
                                         .padding(.vertical, 12)
