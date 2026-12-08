@@ -257,9 +257,9 @@ final class FuelViewModel: ObservableObject {
                       locationManager.lookupEpoch == lookupEpoch else { return }
             }
             errorMessage = error.localizedDescription
-            if isAutomatic {
-                automaticRetryAfter = uptime() + Self.automaticRetryCooldown
-            }
+            // Either kind of failed lookup can recover on a later automatic event.
+            // Explicit manual retries remain unrestricted by this deadline.
+            automaticRetryAfter = uptime() + Self.automaticRetryCooldown
             completed = true
         }
     }
