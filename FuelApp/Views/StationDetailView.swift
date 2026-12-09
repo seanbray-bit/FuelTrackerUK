@@ -3,6 +3,7 @@ import MapKit
 import CoreLocation
 
 struct StationDetailView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let station: FuelStation
     let userLocation: CLLocation?
     // A free user may view only the selected fuel. Unpriced stations must not
@@ -24,6 +25,14 @@ struct StationDetailView: View {
     private var displayedPrices: [FuelPrice] {
         guard let visibleFuelType else { return station.prices }
         return station.prices.filter { $0.fuelType == visibleFuelType }
+    }
+
+    private var priceRowLayout: AnyLayout {
+        if dynamicTypeSize.isAccessibilitySize {
+            AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+        } else {
+            AnyLayout(HStackLayout(spacing: 8))
+        }
     }
 
     var body: some View {
@@ -90,27 +99,30 @@ struct StationDetailView: View {
                         .foregroundColor(.secondary)
                 }
                 ForEach(displayedPrices) { price in
-                    HStack {
+                    priceRowLayout {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(price.fuelType.rawValue)
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.body.weight(.medium))
                             Text("per litre")
-                                .font(.system(size: 12))
+                                .font(.caption)
                                 .foregroundColor(.secondary)
                         }
 
-                        Spacer()
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Spacer(minLength: 0)
+                        }
 
                         // A price feed does not confirm fuel stock.
                         Text(price.inStock == nil ? "Stock unknown" : (price.inStock == true ? "In stock" : "Out of stock"))
-                            .font(.system(size: 13))
+                            .font(.footnote)
                             .foregroundColor(.secondary)
 
                         Text(price.formattedPrice)
-                            .font(.system(size: 24, weight: .bold))
+                            .font(.title2.bold())
                             .foregroundColor(.primary)
-                            .frame(minWidth: 80, alignment: .trailing)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8)
                     .padding(.horizontal, 12)
                     .background(Color(.systemGray6))
