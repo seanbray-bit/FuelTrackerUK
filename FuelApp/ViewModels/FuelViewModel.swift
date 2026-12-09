@@ -202,6 +202,10 @@ final class FuelViewModel: ObservableObject {
                     if !completed {
                         if isAutomatic {
                             lastRequestedSearchLocation = nil
+                        } else {
+                            // A cancelled current manual lookup can recover on a later
+                            // automatic event, with the same cooldown as a failed lookup.
+                            automaticRetryAfter = uptime() + Self.automaticRetryCooldown
                         }
                         errorMessage = "The latest station search was interrupted. Retry to load current results."
                     }
