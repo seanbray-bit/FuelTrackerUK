@@ -5,8 +5,8 @@
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Fuel Tracker UK uses your location to find nearby fuel station locations.</string>
+	<string>Fuel Tracker UK sends your location to an external service (Overpass) to find nearby fuel stations.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Fuel Tracker UK uses your location to find nearby fuel station locations.</string>
+	<string>Fuel Tracker UK sends your location to an external service (Overpass) to find nearby fuel stations.</string>
 </dict>
 </plist>
