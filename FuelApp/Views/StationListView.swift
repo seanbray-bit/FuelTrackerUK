@@ -13,12 +13,24 @@ struct StationListView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Fuel type picker
-                Picker("Fuel Type", selection: $viewModel.selectedFuelType) {
-                    ForEach(FuelType.allCases) { type in
-                        Text(type.rawValue).tag(type)
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        Picker("Fuel Type", selection: $viewModel.selectedFuelType) {
+                            ForEach(FuelType.allCases) { type in
+                                Text(type.rawValue).tag(type)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Picker("Fuel Type", selection: $viewModel.selectedFuelType) {
+                            ForEach(FuelType.allCases) { type in
+                                Text(type.rawValue).tag(type)
+                            }
+                        }
+                        .pickerStyle(.segmented)
                     }
                 }
-                .pickerStyle(.segmented)
                 .padding(.horizontal)
                 .padding(.top, 8)
 
