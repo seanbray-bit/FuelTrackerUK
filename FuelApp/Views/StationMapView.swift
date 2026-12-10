@@ -9,6 +9,7 @@ struct StationMapView: View {
     // Keep only the stable ID; the selected station's prices can change on refresh.
     @State private var selectedStationID: StationSelection?
     @State private var showPaywall = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var cameraPosition: MapCameraPosition = .userLocation(fallback: .region(Self.neutralRegion))
 
     private static let neutralRegion = MKCoordinateRegion(
@@ -73,12 +74,26 @@ struct StationMapView: View {
                     Color(.systemBackground).ignoresSafeArea()
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Picker("Fuel Type", selection: $viewModel.selectedFuelType) {
-                        ForEach(FuelType.allCases) { type in
-                            Text(type.shortName).tag(type)
+                    if dynamicTypeSize.isAccessibilitySize {
+                        Picker("Fuel Type", selection: $viewModel.selectedFuelType) {
+                            ForEach(FuelType.allCases) { type in
+                                Text(type.rawValue).tag(type)
+                            }
                         }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        Picker("Fuel Type", selection: $viewModel.selectedFuelType) {
+                            ForEach(FuelType.allCases) { type in
+                                Text(type.shortName)
+                                    .accessibilityLabel(Text(type.rawValue))
+                                    .tag(type)
+                            }
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
 
                     // Map pins from a previous area must not appear current during a lookup.
                     if locationManager.lookupLocation == nil {
