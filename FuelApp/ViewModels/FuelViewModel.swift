@@ -162,7 +162,8 @@ final class FuelViewModel: ObservableObject {
                 activeAutomaticRequestID = nil
                 activeLookup?.cancel()
                 activeLookup = nil
-                lastRequestedSearchLocation = nil
+                // Keep the reserved centre and bound retries for a cancelled queued search.
+                automaticRetryAfter = uptime() + Self.automaticRetryCooldown
                 isLoading = false
                 errorMessage = "The latest station search was interrupted. Retry to load current results."
             }
@@ -200,13 +201,9 @@ final class FuelViewModel: ObservableObject {
                         pendingAutomaticReservation = nil
                     }
                     if !completed {
-                        if isAutomatic {
-                            lastRequestedSearchLocation = nil
-                        } else {
-                            // A cancelled current manual lookup can recover on a later
-                            // automatic event, with the same cooldown as a failed lookup.
-                            automaticRetryAfter = uptime() + Self.automaticRetryCooldown
-                        }
+                        // Keep the attempted centre for either kind of current cancellation.
+                        // A later automatic event can retry after the same cooldown as a failure.
+                        automaticRetryAfter = uptime() + Self.automaticRetryCooldown
                         errorMessage = "The latest station search was interrupted. Retry to load current results."
                     }
                     isLoading = false
