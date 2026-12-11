@@ -95,7 +95,8 @@ struct StationDetailView: View {
                     .font(.headline)
 
                 if displayedPrices.isEmpty {
-                    Text("No reported prices. Fuel availability is unknown.")
+                    Text(visibleFuelType.map { "No reported prices for \($0.rawValue). Fuel availability is unknown." }
+                         ?? "No reported prices. Fuel availability is unknown.")
                         .foregroundColor(.secondary)
                 }
                 ForEach(displayedPrices) { price in
