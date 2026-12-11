@@ -72,9 +72,11 @@ struct StationListView: View {
                 // Explicitly distinguish known forecourt locations from
                 // unavailable prices; never imply unverified values are live.
                 if locationManager.lookupLocation != nil && !viewModel.stations.isEmpty &&
-                    viewModel.stations.allSatisfy({ $0.prices.isEmpty }) {
+                    viewModel.stations.allSatisfy({ $0.price(for: viewModel.selectedFuelType) == nil }) {
                     Label(
-                        "Verified pump prices are unavailable. Showing forecourt locations only.",
+                        viewModel.stations.allSatisfy({ $0.prices.isEmpty })
+                            ? "Verified pump prices are unavailable. Showing forecourt locations only."
+                            : "No reported prices for \(viewModel.selectedFuelType.rawValue). Fuel availability is unknown.",
                         systemImage: "info.circle"
                     )
                     .font(.footnote)
