@@ -46,11 +46,9 @@ final class FuelRegressionTests: XCTestCase {
             if calls == 1 { throw error }
             return []
         }, uptime: { clock })
-        // Run on a simulator with location permission denied. The injected
-        // lookup never calls the network, and the 300s periodic task is stopped.
-        let manager = LocationManager()
-        model.startAutoRefresh(locationManager: manager)
-        defer { model.stopAutoRefresh(); manager.stopUpdating() }
+        // Synthetic events only: no hardware manager, periodic timer or network.
+        model.activateAutomaticRefresh()
+        defer { model.stopAutoRefresh() }
 
         await model.fetchStations(near: centre, automatic: automatic)
         XCTAssertEqual(calls, 1)
@@ -92,9 +90,8 @@ final class FuelRegressionTests: XCTestCase {
             calls += 1
             return []
         }, uptime: { clock })
-        let manager = LocationManager()
-        model.startAutoRefresh(locationManager: manager)
-        defer { model.stopAutoRefresh(); manager.stopUpdating() }
+        model.activateAutomaticRefresh()
+        defer { model.stopAutoRefresh() }
         let reservation = try XCTUnwrap(model.reserveLocationRefreshIfNeeded(for: centre))
         let task = Task { @MainActor in
             await model.fetchStations(near: self.centre, locationReservationID: reservation)
@@ -111,6 +108,22 @@ final class FuelRegressionTests: XCTestCase {
         await model.fetchStations(near: centre, locationReservationID: retry)
         XCTAssertEqual(calls, 1)
         XCTAssertNil(model.errorMessage)
+    }
+
+    @MainActor
+    func testStoppingSyntheticRefreshRejectsFurtherAutomaticEvents() async {
+        var calls = 0
+        let model = FuelViewModel(stationLookup: { _, _ in
+            calls += 1
+            return []
+        }, sleepFor: { _ in XCTFail("Synthetic activation must not start a timer") })
+        model.activateAutomaticRefresh()
+        XCTAssertNotNil(model.reserveLocationRefreshIfNeeded(for: centre))
+        model.stopAutoRefresh()
+        XCTAssertFalse(model.isLoading)
+        XCTAssertNil(model.reserveLocationRefreshIfNeeded(for: centre))
+        await model.fetchStations(near: centre, automatic: true)
+        XCTAssertEqual(calls, 0)
     }
 
     @MainActor
