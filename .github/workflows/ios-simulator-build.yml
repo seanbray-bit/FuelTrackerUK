@@ -43,7 +43,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           xcodebuild -version | tee regression-results/xcode.txt
           swift package dump-package > regression-results/package.json
-          xcodebuild -list -json > regression-results/schemes.json
+          # Isolate the package from the sibling application .xcodeproj.
+          PACKAGE_DIR="$RUNNER_TEMP/fuel-regression-package"
+          mkdir -p "$PACKAGE_DIR"
+          cp -R Package.swift FuelApp RegressionTests "$PACKAGE_DIR/"
+          (cd "$PACKAGE_DIR" && xcodebuild -list -json) > regression-results/schemes.json
+          printf 'PACKAGE_DIR=%s\n' "$PACKAGE_DIR" >> "$GITHUB_ENV"
           xcrun simctl list devices available --json > regression-results/devices.json
           python3 - <<'PY'
           import json, os, re
@@ -72,8 +77,9 @@ jobs:
       - name: Execute isolated regression XCTest suite
         run: |
           set -euo pipefail
-          xcodebuild -scheme "$PACKAGE_SCHEME" -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -resultBundlePath "$PWD/regression-results/FuelRegression.xcresult" CODE_SIGNING_ALLOWED=NO test 2>&1 | tee regression-results/test.log
-          xcrun xcresulttool get test-results summary --path regression-results/FuelRegression.xcresult --format json > regression-results/summary.json
+          RESULTS_DIR="$PWD/regression-results"
+          (cd "$PACKAGE_DIR" && xcodebuild -scheme "$PACKAGE_SCHEME" -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -resultBundlePath "$RESULTS_DIR/FuelRegression.xcresult" CODE_SIGNING_ALLOWED=NO test) 2>&1 | tee "$RESULTS_DIR/test.log"
+          xcrun xcresulttool get test-results summary --path regression-results/FuelRegression.xcresult > regression-results/summary.json
           python3 - <<'PY'
           import json
           with open("regression-results/summary.json") as f:
