@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import Combine
 
 @MainActor
 final class FuelViewModel: ObservableObject {
@@ -267,8 +268,14 @@ final class FuelViewModel: ObservableObject {
 
     // MARK: - Auto-refresh (every 5 minutes)
 
-    func startAutoRefresh(locationManager: LocationManager) {
+    // Activate the event-driven state machine without starting a periodic timer.
+    // Regression fixtures use synthetic events and never need a LocationManager.
+    func activateAutomaticRefresh() {
         automaticRefreshActive = true
+    }
+
+    func startAutoRefresh(locationManager: LocationManager) {
+        activateAutomaticRefresh()
         refreshTask?.cancel()
         refreshTask = Task { [weak self, weak locationManager, sleepFor] in
             while !Task.isCancelled {
