@@ -2,6 +2,8 @@ name: Unsigned iOS Simulator Build
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [agent/ci-isolation-20261213]
 permissions:
   contents: read
 jobs:
@@ -11,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Record exact source and Xcode
         run: |
@@ -22,3 +24,70 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project FuelApp.xcodeproj -scheme FuelApp -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+
+  regression-tests:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify source and discover package scheme and simulator
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p regression-results
+          git rev-parse HEAD | tee regression-results/commit.txt
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          xcodebuild -version | tee regression-results/xcode.txt
+          swift package dump-package > regression-results/package.json
+          xcodebuild -list -json > regression-results/schemes.json
+          xcrun simctl list devices available --json > regression-results/devices.json
+          python3 - <<'PY'
+          import json, os, re
+          with open("regression-results/schemes.json") as f:
+              listing = json.load(f)
+          schemes = [s for v in listing.values() if isinstance(v, dict)
+                     for s in v.get("schemes", []) if s in ("FuelRegression", "FuelRegression-Package")]
+          assert len(set(schemes)) == 1, f"Expected one discovered regression package scheme: {schemes}"
+          with open("regression-results/devices.json") as f:
+              runtimes = json.load(f)["devices"]
+          candidates = []
+          for runtime, devices in runtimes.items():
+              match = re.search(r'\.iOS-(\d+)(?:-(\d+))?', runtime)
+              if not match or int(match.group(1)) < 17:
+                  continue
+              version = (int(match.group(1)), int(match.group(2) or 0))
+              for d in devices:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      candidates.append((version, d["name"], d["udid"]))
+          assert candidates, "No available iOS 17+ iPhone simulator"
+          _, device, udid = max(candidates)
+          print("Selected package scheme:", schemes[0], "simulator:", device, udid)
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"PACKAGE_SCHEME={schemes[0]}\nSIMULATOR_UDID={udid}\n")
+          PY
+      - name: Execute isolated regression XCTest suite
+        run: |
+          set -euo pipefail
+          xcodebuild -scheme "$PACKAGE_SCHEME" -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -resultBundlePath "$PWD/regression-results/FuelRegression.xcresult" CODE_SIGNING_ALLOWED=NO test 2>&1 | tee regression-results/test.log
+          xcrun xcresulttool get test-results summary --path regression-results/FuelRegression.xcresult --format json > regression-results/summary.json
+          python3 - <<'PY'
+          import json
+          with open("regression-results/summary.json") as f:
+              summary = json.load(f)
+          print(json.dumps(summary, indent=2))
+          assert summary["totalTestCount"] >= 9, "Expected at least nine discovered tests"
+          assert summary["passedTests"] == summary["totalTestCount"], "Every discovered test must pass"
+          assert summary["failedTests"] == 0 and summary["skippedTests"] == 0, "Failed or skipped tests"
+          PY
+      - name: Retain evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuel-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: regression-results/
+          if-no-files-found: warn
+          retention-days: 14
