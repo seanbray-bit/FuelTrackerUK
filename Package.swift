@@ -10,10 +10,10 @@ let package = Package(
             name: "FuelRegressionCore",
             path: "FuelApp",
             exclude: ["Assets.xcassets", "Info.plist", "FuelAppApp.swift",
-                      "ContentView.swift", "Views", "Services/SubscriptionManager.swift"],
+                      "ContentView.swift", "Views"],
             sources: ["Models/FuelStation.swift", "Models/FuelType.swift",
                       "ViewModels/FuelViewModel.swift", "ViewModels/LocationManager.swift",
-                      "Services/FuelAPIService.swift"]
+                      "Services/FuelAPIService.swift", "Services/SubscriptionManager.swift"]
         ),
         .testTarget(
             name: "FuelRegressionTests",
