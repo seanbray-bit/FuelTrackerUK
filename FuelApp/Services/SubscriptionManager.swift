@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import StoreKit
 
 @MainActor
@@ -21,12 +22,37 @@ final class SubscriptionManager: ObservableObject {
     // Only the most recently started check may publish an entitlement result.
     private var latestEntitlementCheck = UUID()
 
-    init() {
-        updateTask = Task {
-            await listenForTransactions()
+    convenience init() {
+        self.init(transactionUpdates: Transaction.updates, startInitialCheck: true)
+    }
+
+    // Inject an idle synthetic stream in lifecycle tests without starting StoreKit.
+    init<Updates: AsyncSequence>(transactionUpdates: Updates, startInitialCheck: Bool)
+    where Updates.Element == VerificationResult<Transaction> {
+        updateTask = Task { [weak self] in
+            do {
+                for try await result in transactionUpdates {
+                    // The manager is retained only while processing one update,
+                    // never while waiting for the next StoreKit transaction.
+                    guard !Task.isCancelled, let self else { return }
+                    let checkID = self.beginEntitlementRevalidation()
+                    if let transaction = try? self.checkVerified(result) {
+                        await transaction.finish()
+                    }
+                    guard !Task.isCancelled else { return }
+                    await self.completeEntitlementRevalidation(for: checkID)
+                }
+            } catch {
+                // StoreKit's live stream does not throw. Fail closed if an
+                // injected stream fails unexpectedly.
+                guard !Task.isCancelled else { return }
+                self?.beginEntitlementRevalidation()
+            }
         }
-        Task {
-            await checkSubscriptionStatus()
+        if startInitialCheck {
+            Task { [weak self] in
+                await self?.checkSubscriptionStatus()
+            }
         }
     }
 
@@ -142,19 +168,6 @@ final class SubscriptionManager: ObservableObject {
         guard !Task.isCancelled, latestEntitlementCheck == checkID else { return }
         isSubscribed = hasEntitlement
         isRevalidating = false
-    }
-
-    // MARK: - Listen for updates
-
-    private func listenForTransactions() async {
-        for await result in Transaction.updates {
-            // Hide premium content as soon as StoreKit reports a change.
-            let checkID = beginEntitlementRevalidation()
-            if let transaction = try? checkVerified(result) {
-                await transaction.finish()
-            }
-            await completeEntitlementRevalidation(for: checkID)
-        }
     }
 
     private func checkVerified<T>(_ result: VerificationResult<T>) throws -> T {
