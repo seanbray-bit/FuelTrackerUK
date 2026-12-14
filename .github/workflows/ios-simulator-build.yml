@@ -3,7 +3,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [agent/ci-isolation-20261213]
+    branches: [agent/storekit-lifecycle-20261214]
 permissions:
   contents: read
 jobs:
@@ -85,7 +85,7 @@ jobs:
           with open("regression-results/summary.json") as f:
               summary = json.load(f)
           print(json.dumps(summary, indent=2))
-          assert summary["totalTestCount"] >= 9, "Expected at least nine discovered tests"
+          assert summary["totalTestCount"] >= 12, "Expected at least twelve discovered tests"
           assert summary["passedTests"] == summary["totalTestCount"], "Every discovered test must pass"
           assert summary["failedTests"] == 0 and summary["skippedTests"] == 0, "Failed or skipped tests"
           PY
