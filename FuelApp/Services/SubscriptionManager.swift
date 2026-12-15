@@ -18,6 +18,7 @@ final class SubscriptionManager: ObservableObject {
     // Re-enable only after data, localized StoreKit pricing and claims are verified.
     static let newPurchasesAvailable = false
 
+    private let evaluateEntitlement: @MainActor () async -> Bool
     private var updateTask: Task<Void, Never>?
     // Only the most recently started check may publish an entitlement result.
     private var latestEntitlementCheck = UUID()
@@ -26,9 +27,13 @@ final class SubscriptionManager: ObservableObject {
         self.init(transactionUpdates: Transaction.updates, startInitialCheck: true)
     }
 
-    // Inject an idle synthetic stream in lifecycle tests without starting StoreKit.
-    init<Updates: AsyncSequence>(transactionUpdates: Updates, startInitialCheck: Bool)
-    where Updates.Element == VerificationResult<Transaction> {
+    // Internal seam for deterministic tests; the app initializer always uses StoreKit.
+    init<Updates: AsyncSequence>(
+        transactionUpdates: Updates,
+        startInitialCheck: Bool,
+        entitlementEvaluator: (@MainActor () async -> Bool)? = nil
+    ) where Updates.Element == VerificationResult<Transaction> {
+        self.evaluateEntitlement = entitlementEvaluator ?? { await Self.hasVerifiedEntitlement() }
         updateTask = Task { [weak self] in
             do {
                 for try await result in transactionUpdates {
@@ -154,20 +159,24 @@ final class SubscriptionManager: ObservableObject {
     }
 
     func completeEntitlementRevalidation(for checkID: UUID) async {
-        var hasEntitlement = false
-        for await result in Transaction.currentEntitlements {
-            guard !Task.isCancelled else { return }
-            if let transaction = try? checkVerified(result),
-               transaction.productID == Self.productID {
-                hasEntitlement = true
-                break
-            }
-        }
+        guard !Task.isCancelled, latestEntitlementCheck == checkID else { return }
+        let hasEntitlement = await evaluateEntitlement()
         // Async entitlement iteration can suspend; an older result must not
         // overwrite the outcome of a newer check.
         guard !Task.isCancelled, latestEntitlementCheck == checkID else { return }
         isSubscribed = hasEntitlement
         isRevalidating = false
+    }
+
+    private static func hasVerifiedEntitlement() async -> Bool {
+        for await result in Transaction.currentEntitlements {
+            guard !Task.isCancelled else { return false }
+            if case .verified(let transaction) = result,
+               transaction.productID == Self.productID {
+                return true
+            }
+        }
+        return false
     }
 
     private func checkVerified<T>(_ result: VerificationResult<T>) throws -> T {
