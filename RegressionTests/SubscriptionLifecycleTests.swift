@@ -73,4 +73,157 @@ final class SubscriptionLifecycleTests: XCTestCase {
         XCTAssertFalse(manager.isLoading)
         XCTAssertFalse(manager.canRevealPremium)
     }
+
+    @MainActor
+    func testOlderPositiveCompletionCannotOverrideNewerNegative() async {
+        let evaluator = ControlledEntitlements(started: [
+            expectation(description: "Older check started"),
+            expectation(description: "Newer check started")
+        ])
+        let (stream, continuation) = AsyncStream<VerificationResult<Transaction>>.makeStream()
+        defer { continuation.finish(); evaluator.finish() }
+        let manager = SubscriptionManager(transactionUpdates: stream, startInitialCheck: false,
+                                          entitlementEvaluator: { await evaluator.evaluate() })
+        let older = Task { await manager.checkSubscriptionStatus() }
+        await fulfillment(of: [evaluator.started[0]], timeout: 5)
+        let newer = Task { await manager.checkSubscriptionStatus() }
+        await fulfillment(of: [evaluator.started[1]], timeout: 5)
+        evaluator.resolve(1, false)
+        await newer.value
+        XCTAssertFalse(manager.canRevealPremium)
+        XCTAssertFalse(manager.isRevalidating)
+        evaluator.resolve(0, true)
+        await older.value
+        XCTAssertFalse(manager.isSubscribed)
+        XCTAssertFalse(manager.isRevalidating)
+        XCTAssertFalse(manager.canRevealPremium)
+    }
+
+    @MainActor
+    func testOlderNegativeCompletionCannotOverrideNewerPositive() async {
+        let evaluator = ControlledEntitlements(started: [
+            expectation(description: "Older check started"),
+            expectation(description: "Newer check started")
+        ])
+        let (stream, continuation) = AsyncStream<VerificationResult<Transaction>>.makeStream()
+        defer { continuation.finish(); evaluator.finish() }
+        let manager = SubscriptionManager(transactionUpdates: stream, startInitialCheck: false,
+                                          entitlementEvaluator: { await evaluator.evaluate() })
+        let older = Task { await manager.checkSubscriptionStatus() }
+        await fulfillment(of: [evaluator.started[0]], timeout: 5)
+        let newer = Task { await manager.checkSubscriptionStatus() }
+        await fulfillment(of: [evaluator.started[1]], timeout: 5)
+        XCTAssertFalse(manager.canRevealPremium)
+        evaluator.resolve(1, true)
+        await newer.value
+        XCTAssertTrue(manager.canRevealPremium)
+        XCTAssertFalse(manager.isRevalidating)
+        evaluator.resolve(0, false)
+        await older.value
+        XCTAssertTrue(manager.isSubscribed)
+        XCTAssertTrue(manager.canRevealPremium)
+        XCTAssertFalse(manager.isRevalidating)
+    }
+
+    @MainActor
+    func testRevalidationClosesGateSynchronouslyAndNegativeResultRelocks() async {
+        let evaluator = ControlledEntitlements(started: [
+            expectation(description: "Seed entitlement started"),
+            expectation(description: "Revalidation started")
+        ])
+        let (stream, continuation) = AsyncStream<VerificationResult<Transaction>>.makeStream()
+        defer { continuation.finish(); evaluator.finish() }
+        let manager = SubscriptionManager(transactionUpdates: stream, startInitialCheck: false,
+                                          entitlementEvaluator: { await evaluator.evaluate() })
+        let seed = Task { await manager.checkSubscriptionStatus() }
+        await fulfillment(of: [evaluator.started[0]], timeout: 5)
+        XCTAssertFalse(manager.canRevealPremium)
+        evaluator.resolve(0, true)
+        await seed.value
+        XCTAssertTrue(manager.canRevealPremium)
+
+        let checkID = manager.beginEntitlementRevalidation()
+        XCTAssertTrue(manager.isRevalidating)
+        XCTAssertFalse(manager.canRevealPremium)
+        let check = Task { await manager.completeEntitlementRevalidation(for: checkID) }
+        await fulfillment(of: [evaluator.started[1]], timeout: 5)
+        XCTAssertFalse(manager.canRevealPremium)
+        evaluator.resolve(1, false)
+        await check.value
+        XCTAssertFalse(manager.isSubscribed)
+        XCTAssertFalse(manager.isRevalidating)
+        XCTAssertFalse(manager.canRevealPremium)
+    }
+
+    @MainActor
+    func testCancelledPositiveEvaluationCannotRevealPremiumAndNextCheckRecovers() async {
+        let evaluator = ControlledEntitlements(started: [
+            expectation(description: "Cancelled evaluation started"),
+            expectation(description: "Recovery evaluation started")
+        ])
+        let (stream, continuation) = AsyncStream<VerificationResult<Transaction>>.makeStream()
+        defer { continuation.finish(); evaluator.finish() }
+        let manager = SubscriptionManager(transactionUpdates: stream, startInitialCheck: false,
+                                          entitlementEvaluator: { await evaluator.evaluate() })
+        let cancelled = Task { await manager.checkSubscriptionStatus() }
+        await fulfillment(of: [evaluator.started[0]], timeout: 5)
+        cancelled.cancel()
+        // The evaluator deliberately returns true even after cancellation.
+        evaluator.resolve(0, true)
+        await cancelled.value
+        XCTAssertFalse(manager.isSubscribed)
+        XCTAssertTrue(manager.isRevalidating)
+        XCTAssertFalse(manager.canRevealPremium)
+
+        let recovery = Task { await manager.checkSubscriptionStatus() }
+        await fulfillment(of: [evaluator.started[1]], timeout: 5)
+        evaluator.resolve(1, false)
+        await recovery.value
+        XCTAssertFalse(manager.isSubscribed)
+        XCTAssertFalse(manager.isRevalidating)
+        XCTAssertFalse(manager.canRevealPremium)
+    }
+}
+
+// A deterministic, cancellation-insensitive evaluator. Resolution may precede
+// arrival, so even an expectation timeout cannot strand a checked continuation.
+@MainActor
+private final class ControlledEntitlements {
+    let started: [XCTestExpectation]
+    private var nextIndex = 0
+    private var pending: [Int: CheckedContinuation<Bool, Never>] = [:]
+    private var earlyResults: [Int: Bool] = [:]
+
+    init(started: [XCTestExpectation]) {
+        self.started = started
+    }
+
+    func evaluate() async -> Bool {
+        let index = nextIndex
+        nextIndex += 1
+        guard started.indices.contains(index) else {
+            XCTFail("Unexpected entitlement evaluation")
+            return false
+        }
+        return await withCheckedContinuation { continuation in
+            if let result = earlyResults.removeValue(forKey: index) {
+                continuation.resume(returning: result)
+            } else {
+                pending[index] = continuation
+            }
+            started[index].fulfill()
+        }
+    }
+
+    func resolve(_ index: Int, _ value: Bool) {
+        if let continuation = pending.removeValue(forKey: index) {
+            continuation.resume(returning: value)
+        } else {
+            earlyResults[index] = value
+        }
+    }
+
+    func finish() {
+        for index in started.indices { resolve(index, false) }
+    }
 }
