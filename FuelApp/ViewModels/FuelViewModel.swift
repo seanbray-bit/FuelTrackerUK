@@ -304,6 +304,9 @@ final class FuelViewModel: ObservableObject {
             activeLookup?.cancel()
             activeLookup = nil
             lastRequestedSearchLocation = nil
+            // Stopping invalidates the request before its defer can report interruption.
+            // Preserve the last successful results, but mark them as incomplete.
+            errorMessage = "The latest station search was interrupted. Retry to load current results."
             isLoading = false
         }
         refreshTask?.cancel()
