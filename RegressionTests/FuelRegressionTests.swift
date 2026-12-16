@@ -141,4 +141,158 @@ final class FuelRegressionTests: XCTestCase {
         model.selectedFuelType = .diesel
         XCTAssertTrue(model.canViewReportedPrice(for: priced, pricedRank: nil, isSubscribed: false))
     }
+
+    @MainActor
+    func testStoppedQueuedSearchPreservesResultsAndRecoversImmediately() async throws {
+        let previous = stationFixture("previous")
+        let replacement = stationFixture("replacement")
+        var calls = 0
+        let model = FuelViewModel(stationLookup: { _, _ in
+            calls += 1
+            return calls == 1 ? [previous] : [replacement]
+        }, uptime: { 100 })
+        await model.fetchStations(near: centre)
+        let timestamp = try XCTUnwrap(model.lastRefreshed)
+        let destination = CLLocation(latitude: 53.70, longitude: -1.78)
+        model.activateAutomaticRefresh()
+        defer { model.stopAutoRefresh() }
+        let reservation = try XCTUnwrap(model.reserveLocationRefreshIfNeeded(for: destination))
+        XCTAssertTrue(model.isLoading)
+        model.stopAutoRefresh()
+        XCTAssertEqual(model.stations.map(\.id), [previous.id])
+        XCTAssertEqual(model.lastRefreshed, timestamp)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(model.errorMessage, interruptedMessage)
+
+        model.activateAutomaticRefresh()
+        await model.fetchStations(near: destination, locationReservationID: reservation)
+        XCTAssertEqual(calls, 1, "Stopped reservation must not restart after activation")
+        XCTAssertEqual(model.errorMessage, interruptedMessage)
+        let retry = try XCTUnwrap(model.reserveLocationRefreshIfNeeded(for: destination))
+        await model.fetchStations(near: destination, locationReservationID: retry)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(model.stations.map(\.id), [replacement.id])
+        XCTAssertNil(model.errorMessage)
+        XCTAssertFalse(model.isLoading)
+    }
+
+    @MainActor
+    func testStoppedInFlightSearchCannotPublishLateResults() async throws {
+        let previous = stationFixture("previous")
+        let late = stationFixture("late")
+        let replacement = stationFixture("replacement")
+        let suspended = SuspendedStationLookup(started: expectation(description: "Automatic lookup suspended"))
+        var calls = 0
+        let model = FuelViewModel(stationLookup: { _, _ in
+            calls += 1
+            if calls == 1 { return [previous] }
+            if calls == 2 { return await suspended.evaluate() }
+            return [replacement]
+        })
+        await model.fetchStations(near: centre)
+        let timestamp = try XCTUnwrap(model.lastRefreshed)
+        let destination = CLLocation(latitude: 53.70, longitude: -1.78)
+        model.activateAutomaticRefresh()
+        defer { model.stopAutoRefresh(); suspended.resolve([late]) }
+        let reservation = try XCTUnwrap(model.reserveLocationRefreshIfNeeded(for: destination))
+        let task = Task { await model.fetchStations(near: destination, locationReservationID: reservation) }
+        await fulfillment(of: [suspended.started], timeout: 5)
+        model.stopAutoRefresh()
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(model.errorMessage, interruptedMessage)
+        XCTAssertEqual(model.stations.map(\.id), [previous.id])
+        XCTAssertEqual(model.lastRefreshed, timestamp)
+
+        // A deliberately cancellation-insensitive lookup returns after stop.
+        suspended.resolve([late])
+        await task.value
+        XCTAssertEqual(model.stations.map(\.id), [previous.id])
+        XCTAssertEqual(model.lastRefreshed, timestamp)
+        XCTAssertEqual(model.errorMessage, interruptedMessage)
+        XCTAssertFalse(model.isLoading)
+
+        model.activateAutomaticRefresh()
+        let retry = try XCTUnwrap(model.reserveLocationRefreshIfNeeded(for: destination))
+        await model.fetchStations(near: destination, locationReservationID: retry)
+        XCTAssertEqual(model.stations.map(\.id), [replacement.id])
+        XCTAssertNil(model.errorMessage)
+        XCTAssertFalse(model.isLoading)
+    }
+
+    @MainActor
+    func testStoppingIdleRefreshDoesNotInventInterruption() async {
+        let previous = stationFixture("previous")
+        let model = FuelViewModel(stationLookup: { _, _ in [previous] })
+        await model.fetchStations(near: centre)
+        let timestamp = model.lastRefreshed
+        model.activateAutomaticRefresh()
+        model.stopAutoRefresh()
+        XCTAssertEqual(model.stations.map(\.id), [previous.id])
+        XCTAssertEqual(model.lastRefreshed, timestamp)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertFalse(model.isLoading)
+    }
+
+    @MainActor
+    func testStoppingAutomaticRefreshDoesNotCancelCurrentManualLookup() async {
+        let replacement = stationFixture("manual")
+        let suspended = SuspendedStationLookup(started: expectation(description: "Manual lookup suspended"))
+        let model = FuelViewModel(stationLookup: { _, _ in await suspended.evaluate() })
+        let location = centre
+        model.activateAutomaticRefresh()
+        defer { suspended.resolve([replacement]); model.stopAutoRefresh() }
+        let task = Task { await model.fetchStations(near: location) }
+        await fulfillment(of: [suspended.started], timeout: 5)
+        model.stopAutoRefresh()
+        XCTAssertTrue(model.isLoading)
+        XCTAssertNil(model.errorMessage)
+        suspended.resolve([replacement])
+        await task.value
+        XCTAssertEqual(model.stations.map(\.id), [replacement.id])
+        XCTAssertNotNil(model.lastRefreshed)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertNil(model.errorMessage)
+    }
+
+    private var interruptedMessage: String {
+        "The latest station search was interrupted. Retry to load current results."
+    }
+
+    private func stationFixture(_ id: String) -> FuelStation {
+        FuelStation(id: id, name: id, brand: "Fixture", address: "", postcode: "",
+                    latitude: 53.65, longitude: -1.78, prices: [],
+                    lastUpdated: Date(timeIntervalSince1970: 0))
+    }
+}
+
+
+// One-shot synthetic lookup, intentionally insensitive to cancellation.
+// An early resolution is retained so a timeout cannot strand a continuation.
+@MainActor
+private final class SuspendedStationLookup {
+    let started: XCTestExpectation
+    private var pending: CheckedContinuation<[FuelStation], Never>?
+    private var resolved: [FuelStation]?
+
+    init(started: XCTestExpectation) { self.started = started }
+
+    func evaluate() async -> [FuelStation] {
+        await withCheckedContinuation { continuation in
+            if let resolved {
+                continuation.resume(returning: resolved)
+            } else {
+                pending = continuation
+            }
+            started.fulfill()
+        }
+    }
+
+    func resolve(_ stations: [FuelStation]) {
+        guard resolved == nil else { return }
+        resolved = stations
+        if let pending {
+            self.pending = nil
+            pending.resume(returning: stations)
+        }
+    }
 }
