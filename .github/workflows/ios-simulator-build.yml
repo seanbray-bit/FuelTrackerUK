@@ -3,7 +3,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [agent/entitlement-races-20261215]
+    branches: [agent/interrupted-search-20261216]
 permissions:
   contents: read
 jobs:
@@ -85,7 +85,7 @@ jobs:
           with open("regression-results/summary.json") as f:
               summary = json.load(f)
           print(json.dumps(summary, indent=2))
-          assert summary["totalTestCount"] >= 16, "Expected at least sixteen discovered tests"
+          assert summary["totalTestCount"] >= 20, "Expected at least twenty discovered tests"
           assert summary["passedTests"] == summary["totalTestCount"], "Every discovered test must pass"
           assert summary["failedTests"] == 0 and summary["skippedTests"] == 0, "Failed or skipped tests"
           PY
